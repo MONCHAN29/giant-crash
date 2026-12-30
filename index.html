@@ -57,6 +57,7 @@ table{background:#0c2559cc}td,th{border-color:#38d9ff44}
 </section>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script>
 const $=id=>document.getElementById(id),R=Math.random,pick=a=>a[R()*a.length|0];
 const load=(k,d)=>{try{return localStorage.getItem(k)??d}catch(e){return d}},save=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
@@ -173,6 +174,20 @@ function build(p){const root=new THREE.Group(),body=new THREE.Group(),eyes=[],s=
  ball(body,60,0x0a1c48,0,296,50,[1.35,.7,.85]);glow(ring(30,5,0x7ff3ff,0,160,112,0));ring(106,7,0x1f6fe0,0,165,0,Math.PI/2);glow(ring(108,2.5,0x7ff3ff,0,185,0,Math.PI/2));
  [-1,1].forEach(k=>{ball(body,42,0x1f6fe0,k*108,215,0,[1,.7,1.1]);glow(ball(body,11,0x7ff3ff,k*101,295,10,[1,2.4,2.4]));glow(ball(body,10,0x7ff3ff,k*88,402,14))});
  body.rotation.y=Math.PI/4;root.add(body);return{root,eyes,legs}}
+// 足元の3Dブロック（上面が y=0。クリック判定の位置と一致する）
+function buildBoard(){const s=36*Math.SQRT2,g=new THREE.Group(),geo=new THREE.BoxGeometry(s-3,44,s-3),edge=new THREE.EdgesGeometry(geo);
+ const cells=[...Array(64)].map((_,i)=>{const col=new THREE.Color(COL[i/8|0]),m=new THREE.MeshPhongMaterial({color:col,shininess:80,transparent:true}),b=new THREE.Mesh(geo,m),l=new THREE.LineSegments(edge,new THREE.LineBasicMaterial({color:0xffffff,transparent:true,opacity:.7}));
+  b.add(l);b.position.set((i%8-3.5)*s,-22,((i/8|0)-3.5)*s);b.castShadow=b.receiveShadow=true;g.add(b);return b});
+ const shade=new THREE.MeshBasicMaterial({color:0x000a22,transparent:true,opacity:.35,depthWrite:false});
+ const feet=[...Array(6)].map(()=>{const m=new THREE.Mesh(new THREE.CircleGeometry(1,32),shade);m.rotation.x=-Math.PI/2;g.add(m);return m});
+ return{g,cells,feet,s}}
+function board(c,fallback){if(!window.THREE)return fallback();
+ try{T3=T3||init3d();const B=T3.b=T3.b||buildBoard();
+  G.cells.forEach((v,i)=>{const b=B.cells[i];b.visible=v.on||v.sink>0;const a=v.on?1:v.sink;b.position.y=-22-(v.on?0:(1-v.sink)*70);b.material.opacity=a;b.children[0].material.opacity=.7*a;
+   b.material.emissive.set(G.sel==i?0x2a6a88:0);if(!v.on&&v.sink)v.sink=Math.max(0,v.sink-.025)});
+  B.feet.forEach((m,n)=>{const f=G.p.feet[n];m.visible=!!f&&!G.fall&&!!cellsOf(f,left());if(f){const[x,y,w]=f;m.position.set((x+w/2-4)*B.s,.5,(y+w/2-4)*B.s);m.scale.set(27*w,27*w,1)}});
+  B.g.rotation.y=-yaw;T3.scene.add(B.g);T3.r.render(T3.scene,T3.cam);T3.scene.remove(B.g);c.drawImage(T3.r.domElement,0,0,600,600)}
+ catch(e){fallback()}}
 function monster(c,p,angle,fall,alpha){if(!window.THREE)return monster2d(c,p,angle,fall,alpha);
  try{T3=T3||init3d();p.m=p.m||build(p);const{root,eyes,legs}=p.m;
   let[dx,dz]=G?G.lean:[1,0];const n=Math.hypot(dx,dz);if(n<.01){dx=1;dz=0}else{dx/=n;dz/=n}
@@ -193,11 +208,14 @@ if(!G||$('game').hidden)return;const c=$('cv').getContext('2d');c.clearRect(0,0,
  [[290,145],[265,132],[200,100]].forEach(([rx,ry],i)=>{c.beginPath();c.ellipse(300,440,rx,ry,0,0,7);c.setLineDash(i==1?[4,10]:i?[90,40]:[]);c.lineDashOffset=(i==1?-1:1)*t/40;c.lineWidth=i==2?8:2;c.strokeStyle=i==2?'#38d9ff33':'#38d9ff88';c.stroke()});c.setLineDash([]);
  for(let i=0;i<30;i++){c.fillStyle='#9ff4ff';c.globalAlpha=.5*Math.abs(Math.sin(t/900+i));c.fillRect(i*137%600,600-(t/(30+i%5*9)+i*71)%600,2,2+i%3*3)}c.globalAlpha=1;
  c.translate((R()-.5)*G.shake,(R()-.5)*G.shake);G.shake*=.93;
+ const flat2d=()=>{
  const depth=b=>{const[p,q]=rot(b.i%8-3.5,(b.i/8|0)-3.5);return p+q};
  [...G.cells].sort((a,b)=>depth(a)-depth(b)).forEach(b=>{if(!b.on&&!b.sink)return;const x=b.i%8,y=b.i/8|0,z=b.on?0:-(1-b.sink)*60;if(!b.on)b.sink=Math.max(0,b.sink-.025);
   const P=(a,d,h=0)=>iso(x+a,y+d,z+h),col=COL[y];c.globalAlpha=b.on?1:b.sink;
   [[0,0,1,0,0,-1],[1,0,1,1,1,0],[1,1,0,1,0,1],[0,1,0,0,-1,0]].forEach(([a,d,e,f,nx,ny])=>{const[p,q]=rot(nx,ny);if(p+q<.01)return;const face=[P(a,d),P(e,f),P(e,f,-24),P(a,d,-24)];poly(c,face,col);poly(c,face,p<q?'#0003':'#0005')});
   poly(c,[P(0,0),P(1,0),P(1,1),P(0,1)],col);c.strokeStyle='#fff';c.lineWidth=1.5;c.stroke();c.globalAlpha=1});
+ };
+ board(c,flat2d);
  G.tv*=.975;const sway=Math.sin(t/110)*(G.tv<.004?0:G.tv),dir=(G.lean[0]-G.lean[1])>=0?1:-1;
  if(G.fall)G.fall=Math.min(1.45,G.fall*1.07);
  monster(c,G.p,dir*(G.fall+(G.fall?0:Math.min(.08,Math.hypot(...G.lean)*.06)))+sway,G.fall,G.turn==ME&&!G.over&&!G.busy&&G.sel==null?.55:1);
@@ -208,7 +226,19 @@ var LP;
 requestAnimationFrame(frame);
 </script>
 <script>
-let room;window.claude?.use('room').then(r=>{room=r;$('online').disabled=!r});
+// claude.ai上では標準のroom機能、それ以外（自分のサーバーやVercel等）では公開MQTTブローカーを使う
+function mqttRoom(){if(!window.mqtt)return Promise.resolve(null);
+ const me=R().toString(36).slice(2,10),client=mqtt.connect('wss://broker.emqx.io:8084/mqtt');
+ const channel=name=>new Promise((ok,ng)=>{const topic='giant-crash-8f3k/'+name,seen=new Map(),mine={};let last='';
+  const send=x=>client.publish(topic,JSON.stringify(x||{id:me,p:mine}));
+  const recv=(t,m)=>{if(t!=topic)return;let d;try{d=JSON.parse(m)}catch(e){return}if(d.id==me)return;if(d.bye)return seen.delete(d.id);const fresh=!seen.has(d.id);seen.set(d.id,{p:d.p||{},t:Date.now()});if(fresh)send()};
+  client.on('message',recv);let timer;
+  const api={presence(o){Object.assign(mine,o);const j=JSON.stringify(mine);if(j!=last){last=j;send()}},
+   peers:()=>[{peer:me,sameTab:true,presence:mine},...[...seen].filter(([,v])=>Date.now()-v.t<4000).map(([peer,v])=>({peer,presence:v.p}))],
+   leave(){send({id:me,bye:1});clearInterval(timer);client.off('message',recv);client.unsubscribe(topic)}};
+  client.subscribe(topic,e=>{if(e)return ng(e);timer=setInterval(send,1000);send();ok(api)})});
+ return new Promise(ok=>client.once('connect',()=>channel('lobby').then(l=>{l.join=channel;addEventListener('pagehide',()=>l.leave());ok(l)},()=>ok(null))))}
+let room;(window.claude?.use?window.claude.use('room'):mqttRoom()).then(r=>{room=r;$('online').disabled=!r});
 const info=t=>$('info').textContent=t,myName=()=>$('name').value.trim()||'プレイヤー';
 const lobbyPeers=()=>room.peers().filter(p=>!p.sameTab);
 function freeCode(){let c;do c=String(R()*10000|0).padStart(4,'0');while(lobbyPeers().some(p=>p.presence.c==c));return c}
